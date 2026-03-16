@@ -552,6 +552,40 @@ app.prepare().then(async () => {
       }
     });
 
+    socket.on('delete_message', async (messageId, callback) => {
+      const user = activeSessions.get(socket.id);
+      if (!user) return callback({ success: false, message: '未登录' });
+
+      try {
+        const message = await db.get('SELECT * FROM messages WHERE id = ?', [messageId]);
+        if (!message) return callback({ success: false, message: '消息不存在' });
+
+        const isOwner = message.sender === user.username;
+        const isAdmin = user.role === 'admin';
+        const isRecent = (Date.now() - new Date(message.timestamp).getTime()) < 2 * 60 * 1000;
+
+        if (isAdmin || (isOwner && isRecent)) {
+          await db.run('DELETE FROM messages WHERE id = ?', [messageId]);
+          io.to(message.roomId).emit('message_deleted', { messageId, roomId: message.roomId });
+          callback({ success: true });
+        } else {
+          callback({ success: false, message: '无权撤回或已超过2分钟' });
+        }
+      } catch (err) {
+        callback({ success: false, message: '撤回失败' });
+      }
+    });
+
+    socket.on('search_users', async (query, callback) => {
+      if (!query || query.length < 1) return callback([]);
+      try {
+        const users = await db.all('SELECT username, color FROM users WHERE username LIKE ? LIMIT 10', [`%${query}%`]);
+        callback(users);
+      } catch (err) {
+        callback([]);
+      }
+    });
+
     socket.on('disconnect', () => {
       activeSessions.delete(socket.id);
       io.emit('user_list', Array.from(activeSessions.values()));

@@ -78,6 +78,9 @@ export default function ChatApp() {
   const [newGroupName, setNewGroupName] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
   const [selectedRoomForAdd, setSelectedRoomForAdd] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<{username: string, color: string}[]>([]);
+  const [currentTime, setCurrentTime] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -142,12 +145,28 @@ export default function ChatApp() {
       setPluginUI(uiList);
     });
 
+    newSocket.on('message_deleted', ({ messageId, roomId }: { messageId: string, roomId: string }) => {
+      setMessages((prev) => ({
+        ...prev,
+        [roomId]: (prev[roomId] || []).filter(m => m.id !== messageId)
+      }));
+    });
+
     newSocket.on('error_message', (msg: string) => {
       alert(msg);
     });
 
     return () => {
       newSocket.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setCurrentTime(Date.now()), 0);
+    const interval = setInterval(() => setCurrentTime(Date.now()), 10000);
+    return () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
     };
   }, []);
 
@@ -160,6 +179,17 @@ export default function ChatApp() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, activeRoomId]);
+
+  useEffect(() => {
+    if (searchQuery.length > 0) {
+      socketRef.current?.emit('search_users', searchQuery, (results: any) => {
+        setSearchResults(results);
+      });
+    } else {
+      const timeout = setTimeout(() => setSearchResults([]), 0);
+      return () => clearTimeout(timeout);
+    }
+  }, [searchQuery]);
 
   const handleAuth = (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,6 +230,14 @@ export default function ChatApp() {
       socketRef.current.emit('send_message', { text: input, roomId: activeRoomId });
       setInput('');
     }
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    socketRef.current?.emit('delete_message', messageId, (res: any) => {
+      if (!res.success) {
+        alert(res.message);
+      }
+    });
   };
 
   const handleCreateGroup = (e: React.FormEvent) => {
@@ -680,6 +718,14 @@ export default function ChatApp() {
                         <span className="text-[10px] text-white/20">
                           {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
+                        {(userRole === 'admin' || (msg.sender === username && (currentTime - new Date(msg.timestamp).getTime()) < 2 * 60 * 1000)) && (
+                          <button 
+                            onClick={() => handleDeleteMessage(msg.id)}
+                            className="text-[10px] text-white/20 hover:text-red-400 transition-colors"
+                          >
+                            撤回
+                          </button>
+                        )}
                       </div>
                       <div className={cn(
                         "rounded-2xl px-4 py-3 text-sm leading-relaxed",
@@ -797,21 +843,48 @@ export default function ChatApp() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-2">
-              {onlineUsers.filter(u => u.username !== username).map(user => (
-                <button
-                  key={user.id}
-                  onClick={() => handleAddMember(user.username)}
-                  className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-3 text-sm text-white hover:bg-white/10 transition-all"
-                >
-                  <div className="h-2 w-2 rounded-full" style={{ backgroundColor: user.color }} />
-                  <span className="flex-1 text-left">{user.username}</span>
-                  <Plus className="h-4 w-4 opacity-50" />
-                </button>
-              ))}
-              {onlineUsers.filter(u => u.username !== username).length === 0 && (
-                <p className="text-center text-xs text-white/30 py-4">暂无其他在线用户</p>
-              )}
+            <div className="space-y-4">
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="搜索用户..."
+                  className="w-full rounded-xl border border-white/10 bg-white/5 py-2 pl-4 pr-10 text-sm text-white outline-none focus:border-white/30"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <UserPlus className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/30" />
+              </div>
+              
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-2">
+                {searchQuery.length > 0 ? (
+                  searchResults.filter(u => u.username !== username).map(user => (
+                    <button
+                      key={user.username}
+                      onClick={() => handleAddMember(user.username)}
+                      className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-3 text-sm text-white hover:bg-white/10 transition-all"
+                    >
+                      <div className="h-2 w-2 rounded-full" style={{ backgroundColor: user.color }} />
+                      <span className="flex-1 text-left">{user.username}</span>
+                      <Plus className="h-4 w-4 opacity-50" />
+                    </button>
+                  ))
+                ) : (
+                  onlineUsers.filter(u => u.username !== username).map(user => (
+                    <button
+                      key={user.id}
+                      onClick={() => handleAddMember(user.username)}
+                      className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-3 text-sm text-white hover:bg-white/10 transition-all"
+                    >
+                      <div className="h-2 w-2 rounded-full" style={{ backgroundColor: user.color }} />
+                      <span className="flex-1 text-left">{user.username}</span>
+                      <Plus className="h-4 w-4 opacity-50" />
+                    </button>
+                  ))
+                )}
+                {(searchQuery.length > 0 ? searchResults.length : onlineUsers.length) === 0 && (
+                  <p className="text-center text-xs text-white/30 py-4">未找到用户</p>
+                )}
+              </div>
             </div>
           </motion.div>
         </div>
@@ -964,4 +1037,3 @@ export default function ChatApp() {
     </div>
   );
 }
-
